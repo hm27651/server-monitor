@@ -365,7 +365,7 @@ def list_block_devices() -> List[str]:
     devices = []
     for line in output.splitlines():
         device_name = line.strip()
-        if device_name and not device_name.startswith("loop"):
+        if device_name and not device_name.startswith(("loop", "nbd")):
             devices.append(device_name)
     return devices
 

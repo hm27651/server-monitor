@@ -3,6 +3,8 @@ data/
 logs/
 tmp/
 keys/
+.codebase-memory/
+.uploads/
 
 # Local secrets
 *.secret

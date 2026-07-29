@@ -249,7 +249,7 @@ try:
         parts = line.split()
         if len(parts) >= 2 and parts[1] == \"disk\":
             device_name = parts[0]
-            if device_name.startswith(\"loop\"):
+            if device_name.startswith((\"loop\", \"nbd\")):
                 continue
             device = \"/dev/\" + device_name
             dev_type = parts[1] if len(parts) > 1 else \"disk\"
@@ -573,7 +573,6 @@ main_collect() {
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     main_collect "$@"
 fi
-
 
 
 

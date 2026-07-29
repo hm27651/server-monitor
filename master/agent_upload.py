@@ -367,6 +367,18 @@ def is_feishu_auth_error(status: int, resp: Dict[str, Any]) -> bool:
     )
 
 
+def is_feishu_retryable_error(status: int, resp: Dict[str, Any]) -> bool:
+    """Return whether a failed request is safe to retry without changing its payload."""
+    code = str(resp.get("code", ""))
+    msg = str(resp.get("msg", "")).lower()
+    return (
+        status in (429, 500, 502, 503, 504)
+        or code == "1254607"  # Feishu: Data not ready, please try again later.
+        or "rate limit" in msg
+        or "data not ready" in msg
+    )
+
+
 def feishu_api_call(method: str, path: str, body: Optional[Dict] = None) -> Tuple[int, Dict]:
     url = f"https://open.feishu.cn/open-apis{path}"
     req_data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body else None
@@ -415,8 +427,8 @@ def create_bitablerecord(fields: Dict[str, Any], retry: int = MAX_RETRIES) -> Tu
             if ensure_feishu_access_token(force_refresh=True):
                 continue
 
-        if status == 429 or "rate limit" in msg.lower():
-            log_warn(f"触发速率限制，等待 {RETRY_DELAY}s 后重试...")
+        if is_feishu_retryable_error(status, resp):
+            log_warn(f"飞书服务暂时不可用，等待 {RETRY_DELAY}s 后重试...")
             time.sleep(RETRY_DELAY)
             continue
 
@@ -655,5 +667,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
 
