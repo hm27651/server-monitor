@@ -63,50 +63,36 @@ pull_from_node() {
     fi
 
     local node_staging="${STAGING_DIR}/${name}"
-    mkdir -p "${node_staging}"
+    mkdir -p "${node_staging}" || return 1
 
-    local file_count
-    file_count="$(ssh_remote "ls ${remote_data_dir}/data_*.json 2>/dev/null | wc -l" "${ip}" "${port}" "${user}" "${key}" 2>/dev/null)" || file_count="0"
-    file_count="$(echo "${file_count}" | tr -d '[:space:]')"
-
-    if [[ "${file_count}" == "0" || -z "${file_count}" ]]; then
+    local manifest filename tmp quoted_dir
+    printf -v quoted_dir '%q' "${remote_data_dir}"
+    if ! manifest="$(ssh_remote "cd ${quoted_dir} && find . -maxdepth 1 -type f -name 'data_*.json' -printf '%f\n'" "${ip}" "${port}" "${user}" "${key}")"; then
+        log_error "节点 ${name} 查询文件清单失败"
+        return 1
+    fi
+    if [[ -z "${manifest}" ]]; then
         log_warn "节点 ${name}(${ip}) 无待拉取的数据文件"
         return 0
     fi
 
-    log_info "节点 ${name} 发现 ${file_count} 个数据文件"
-
-    local scp_exit=0
-    scp -i "${key}" -P "${port}" \
+    while IFS= read -r filename; do
+        [[ "${filename}" =~ ^data_[[:alnum:]_.-]+\.json$ ]] || { log_error "节点 ${name} 文件名异常"; return 1; }
+        tmp="$(mktemp "${node_staging}/.pull.XXXXXXXX")" || return 1
+        if ! scp -i "${key}" -P "${port}" \
         -o "StrictHostKeyChecking=${STRICT_HOST_CHECK}" \
         -o "UserKnownHostsFile=/dev/null" \
         -o "LogLevel=ERROR" \
-        "${user}@${ip}:${remote_data_dir}/data_*.json" \
-        "${node_staging}/" 2>/dev/null || scp_exit=$?
-
-    if [[ ${scp_exit} -ne 0 ]]; then
-        log_error "从节点 ${name}(${ip}) scp 拉取失败 (exit=${scp_exit})"
-        return 1
-    fi
-
-    local pulled_count
-    pulled_count="$(ls "${node_staging}"/data_*.json 2>/dev/null | wc -l)"
-    log_success "节点 ${name} 拉取完成: ${pulled_count} 个文件 → ${node_staging}"
-
-    if ! validate_pulled_files "${node_staging}"; then
-        log_error "节点 ${name} 拉取文件校验失败，跳过远程清理"
-        return 1
-    fi
-
-    if [[ "${CLEAN_REMOTE}" == "1" ]]; then
-        log_info "清理节点 ${name} 远程已拉取文件..."
-        if ssh_remote "rm -f ${remote_data_dir}/data_*.json" "${ip}" "${port}" "${user}" "${key}" 2>/dev/null; then
-            log_info "节点 ${name} 远程文件已清理"
-        else
-            log_error "节点 ${name} 远程文件清理失败"
+        "${user}@${ip}:${remote_data_dir}/${filename}" "${tmp}" ||
+           ! validate_json_file "${tmp}" || ! mv -- "${tmp}" "${node_staging}/${filename}"; then
+            rm -f -- "${tmp}"
+            log_error "节点 ${name} 暂存 ${filename} 失败"
             return 1
         fi
-    fi
+        if [[ "${CLEAN_REMOTE}" == "1" ]]; then
+            ssh_remote "rm -f -- ${quoted_dir}/${filename}" "${ip}" "${port}" "${user}" "${key}" || return 1
+        fi
+    done <<< "${manifest}"
 
     return 0
 }
