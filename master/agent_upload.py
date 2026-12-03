@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import datetime
 import shutil
 from pathlib import Path
@@ -406,7 +407,7 @@ def feishu_api_call(method: str, path: str, body: Optional[Dict] = None) -> Tupl
 
 
 def create_bitablerecord(fields: Dict[str, Any], retry: int = MAX_RETRIES) -> Tuple[bool, str, Dict]:
-    path = f"/bitable/v1/apps/{FEISHU_APP_TOKEN}/tables/{FEISHU_TABLE_ID}/records"
+    path = f"/bitable/v1/apps/{FEISHU_APP_TOKEN}/tables/{FEISHU_TABLE_ID}/records?client_token={uuid.uuid4()}"
     body = {"fields": fields}
     resp: Dict[str, Any] = {}
     refreshed_after_auth_error = False
@@ -539,9 +540,10 @@ def upload_single_server(json_path: str, do_upload: bool = False) -> Tuple[bool,
         return False, server_name, None
 
     feishu_fields = format_for_feishu(record)
-    print("=== FEISHU_RECORD_START ===")
-    print(json.dumps(feishu_fields, ensure_ascii=False, indent=2))
-    print("=== FEISHU_RECORD_END ===")
+    if not do_upload or os.environ.get("DEBUG") == "1":
+        print("=== FEISHU_RECORD_START ===")
+        print(json.dumps(feishu_fields, ensure_ascii=False, indent=2))
+        print("=== FEISHU_RECORD_END ===")
 
     if not do_upload:
         log_info(f"服务器 [{server_name}] 格式化完成（dry-run，未上传）")
@@ -652,6 +654,48 @@ class ServerMonitorAgent:
         return {**stats, "results": []}
 
 
+def review_failed(data_dir: Path, check: bool, retry_name: Optional[str]) -> bool:
+    files = sorted((data_dir / FAILED_DIR_NAME).glob("data_*.json"))
+    if retry_name is not None:
+        files = [path for path in files if path.name == retry_name]
+        if not files:
+            log_error("失败目录中找不到指定文件")
+            return False
+    ok = True
+    for path in files:
+        try:
+            with path.open(encoding="utf-8-sig") as stream:
+                sample = json.load(stream)
+            node, stamp = sample.get("node_name"), sample.get("timestamp")
+            if not isinstance(node, str) or not node or not isinstance(stamp, str) or not stamp:
+                raise ValueError("缺少节点名或采集时间")
+            label = f"{path.name} {node} {stamp}"
+            if not check and retry_name is None:
+                print(label)
+                continue
+            if not ensure_feishu_access_token():
+                return False
+            conditions = [{"field_name": field, "operator": "is", "value": [value]}
+                          for field, value in [(FEISHU_FIELD_DEVICE_NAME, node),
+                                               (FEISHU_FIELD_TIME, format_timestamp(stamp))]]
+            status, resp = feishu_api_call("POST",
+                f"/bitable/v1/apps/{FEISHU_APP_TOKEN}/tables/{FEISHU_TABLE_ID}/records/search?page_size=1",
+                {"filter": {"conjunction": "and", "conditions": conditions}})
+            items = (resp.get("data") or {}).get("items")
+            if status != 200 or resp.get("code") != 0 or not isinstance(items, list):
+                raise ValueError(f"飞书查询未确认 HTTP={status} code={resp.get('code')}")
+            print(f"{label} {'已有记录' if items else '未查到记录'}")
+            if retry_name is not None and not items:
+                if upload_single_server(str(path), True)[0]:
+                    move_to_state(path, data_dir, UPLOADED_DIR_NAME)
+                else:
+                    ok = False
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            log_error(f"{path.name} 待核查: {exc}")
+            ok = False
+    return ok
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="服务器硬件监控数据上传",
@@ -664,6 +708,10 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="仅格式化，不上传（默认）")
     parser.add_argument("--data-dir", default=str(DATA_DIR), help=f"数据目录（默认: {DATA_DIR}）")
     parser.add_argument("--debug", action="store_true", help="启用调试日志")
+    failed = parser.add_mutually_exclusive_group()
+    failed.add_argument("--list-failed", action="store_true", help="只读列出本地失败文件")
+    failed.add_argument("--check-failed", action="store_true", help="只读核对失败记录是否已存在于飞书")
+    failed.add_argument("--retry-failed", metavar="FILENAME", help="仅补传经查询缺失的指定失败文件")
     parser.add_argument("--check-token", action="store_true", help="仅刷新并检查飞书 tenant_access_token")
     parser.add_argument("--daily-summary", nargs="+", metavar="NODE", help="按预期节点列出今日覆盖率")
     parser.add_argument("--collection-only", action="store_true", help="仅要求采集覆盖完整")
@@ -674,6 +722,8 @@ def main() -> None:
 
     data_dir = Path(args.data_dir)
     do_upload = args.upload
+    if args.list_failed or args.check_failed or args.retry_failed is not None:
+        sys.exit(0 if review_failed(data_dir, args.check_failed, args.retry_failed) else 1)
     if args.daily_summary:
         sys.exit(0 if daily_summary(data_dir, args.daily_summary, datetime.now().date().isoformat(), args.collection_only) else 1)
 

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from master.agent_upload import daily_summary
+from master.agent_upload import daily_summary, review_failed
 
 
 class CoverageTest(unittest.TestCase):
@@ -26,3 +26,29 @@ class CoverageTest(unittest.TestCase):
             self.assertFalse(daily_summary(*args, False))
             pending.rename(uploaded / pending.name)
             self.assertTrue(daily_summary(*args, False))
+
+
+class FailedReviewTest(unittest.TestCase):
+    def test_retry_requires_confirmed_absence(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root)
+            failed = data / "failed"
+            failed.mkdir()
+            path = failed / "data_a.json"
+            path.write_text('{"node_name":"a","timestamp":"2026-12-02T09:32:00"}')
+            with patch("master.agent_upload.ensure_feishu_access_token", return_value=True), \
+                 patch("master.agent_upload.feishu_api_call") as search, \
+                 patch("master.agent_upload.upload_single_server", return_value=(True, "a", "id")) as upload:
+                self.assertTrue(review_failed(data, False, None))
+                search.assert_not_called()
+                search.return_value = (503, {})
+                self.assertFalse(review_failed(data, False, path.name))
+                search.return_value = (200, {"code": 0, "data": {"items": [{"record_id": "id"}]}})
+                self.assertTrue(review_failed(data, False, path.name))
+                upload.assert_not_called()
+                search.return_value = (200, {"code": 0, "data": {"items": []}})
+                self.assertTrue(review_failed(data, True, None))
+                upload.assert_not_called()
+                self.assertTrue(review_failed(data, False, path.name))
+                upload.assert_called_once()
+                self.assertTrue((data / "uploaded" / path.name).exists())
