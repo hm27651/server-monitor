@@ -68,6 +68,7 @@ pull_from_node() {
     local manifest filename tmp quoted_dir
     printf -v quoted_dir '%q' "${remote_data_dir}"
     if ! manifest="$(ssh_remote "cd ${quoted_dir} && find . -maxdepth 1 -type f -name 'data_*.json' -printf '%f\n'" "${ip}" "${port}" "${user}" "${key}")"; then
+        pull_error="查询失败"
         log_error "节点 ${name} 查询文件清单失败"
         return 1
     fi
@@ -107,6 +108,8 @@ pull_all_nodes() {
 
     local success_count=0
     local fail_count=0
+    local pull_error
+    if [[ -n "${PULL_STATUS_FILE:-}" ]]; then : > "${PULL_STATUS_FILE}" || return 1; fi
 
     for node_entry in "${AGENT_NODES[@]}"; do
         [[ -z "${node_entry}" ]] && continue
@@ -123,10 +126,12 @@ pull_all_nodes() {
             continue
         fi
 
+        pull_error="拉取失败"
         if pull_from_node "${name}" "${user}" "${ip}" "${port}" "${key}" "${remote_dir}"; then
             ((success_count++))
         else
             ((fail_count++))
+            if [[ -n "${PULL_STATUS_FILE:-}" ]]; then printf '%s %s\n' "${name}" "${pull_error}" >> "${PULL_STATUS_FILE}"; fi
             log_error "节点 ${name}(${ip}) 拉取失败"
         fi
     done

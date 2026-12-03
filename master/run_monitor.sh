@@ -232,6 +232,7 @@ main() {
     export FEISHU_FIELD_GPU_USAGE
 
     init_logging
+    export PULL_STATUS_FILE="${LOG_DIR}/pull_status_${TIMESTAMP}.log"
 
     trap 'on_trap ${LINENO}' INT TERM
 
@@ -256,6 +257,19 @@ main() {
         fi
     fi
 
+    local local_node entry
+    local_node="$(source "${SCRIPT_DIR}/../agent/config.sh" && printf '%s' "${NODE_NAME}")" || return 1
+    local expected=("${local_node}")
+    for entry in "${AGENT_NODES[@]}"; do
+        [[ -n "${entry}" ]] && expected+=("${entry%%|*}")
+    done
+    if [[ -s "${PULL_STATUS_FILE}" ]]; then cat "${PULL_STATUS_FILE}" >> "${SUMMARY_FILE}"; fi
+    local coverage_args=()
+    if [[ "${DRY_RUN}" == 1 || "${PULL_ONLY}" == 1 ]]; then coverage_args+=(--collection-only); fi
+    if ! python3 "${UPLOAD_SCRIPT}" --data-dir "${DATA_DIR}" --daily-summary "${expected[@]}" "${coverage_args[@]}" >> "${SUMMARY_FILE}"; then
+        run_log_error "当日覆盖不完整或摘要生成失败"
+        EXIT_CODE=1
+    fi
     print_summary
     return "${EXIT_CODE}"
 }

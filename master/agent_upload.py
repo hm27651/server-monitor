@@ -460,6 +460,36 @@ def find_all_json_files(data_dir: Path = DATA_DIR) -> List[Path]:
     return found
 
 
+def daily_summary(data_dir: Path, nodes: List[str], day: str, collection_only: bool) -> bool:
+    observations = {node: [] for node in nodes}
+    groups = [
+        ("已采待传", find_all_json_files(data_dir)),
+        ("上传失败", (data_dir / FAILED_DIR_NAME).glob("data_*.json")),
+        ("上传成功", (data_dir / UPLOADED_DIR_NAME).glob("data_*.json")),
+    ]
+    for state, paths in groups:
+        for path in paths:
+            try:
+                with path.open(encoding="utf-8-sig") as stream:
+                    sample = json.load(stream)
+                node = sample["node_name"]
+                stamp = str(sample["timestamp"])
+                if node in observations:
+                    observations[node].append((stamp, state))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                log_warn(f"摘要无法读取 {path.name}: {exc}")
+    collected = uploaded = 0
+    for node, records in observations.items():
+        today = {state for stamp, state in records if stamp[:10] == day}
+        collected += bool(today)
+        uploaded += "上传成功" in today
+        latest = max(records)[0] if records else "-"
+        print(f"{node} {'、'.join(sorted(today)) or '当日缺采'} 最近采集 {latest}")
+    total = len(observations)
+    print(f"{day} 当日采集 {collected}/{total}，上传成功 {uploaded}/{total}")
+    return collected == total and (collection_only or uploaded == total)
+
+
 def state_dir(data_dir: Path, name: str) -> Path:
     path = data_dir / name
     path.mkdir(parents=True, exist_ok=True)
@@ -635,6 +665,8 @@ def main() -> None:
     parser.add_argument("--data-dir", default=str(DATA_DIR), help=f"数据目录（默认: {DATA_DIR}）")
     parser.add_argument("--debug", action="store_true", help="启用调试日志")
     parser.add_argument("--check-token", action="store_true", help="仅刷新并检查飞书 tenant_access_token")
+    parser.add_argument("--daily-summary", nargs="+", metavar="NODE", help="按预期节点列出今日覆盖率")
+    parser.add_argument("--collection-only", action="store_true", help="仅要求采集覆盖完整")
     args = parser.parse_args()
 
     if args.debug:
@@ -642,6 +674,8 @@ def main() -> None:
 
     data_dir = Path(args.data_dir)
     do_upload = args.upload
+    if args.daily_summary:
+        sys.exit(0 if daily_summary(data_dir, args.daily_summary, datetime.now().date().isoformat(), args.collection_only) else 1)
 
     if args.check_token:
         sys.exit(0 if ensure_feishu_access_token(force_refresh=True) else 1)
