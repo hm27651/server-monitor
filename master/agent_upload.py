@@ -213,6 +213,9 @@ def format_gpu_usage(value: Any) -> str:
     for gpu in value:
         if not isinstance(gpu, dict):
             continue
+        if gpu.get("error"):
+            parts.append(str(gpu["error"]))
+            continue
         idx = gpu.get("index", "0")
         pct = str(gpu.get("usage_percent", "0")).strip().rstrip("%")
         temp = gpu.get("temperature", "N/A")
@@ -227,6 +230,9 @@ def format_gpu_list(value: Any) -> str:
     parts = []
     for gpu in value:
         if not isinstance(gpu, dict):
+            continue
+        if gpu.get("error"):
+            parts.append(str(gpu["error"]))
             continue
         idx = gpu.get("index", "0")
         vendor = gpu.get("vendor", "Unknown")

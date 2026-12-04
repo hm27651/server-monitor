@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from master.agent_upload import daily_summary, review_failed
+from master.agent_upload import daily_summary, format_gpu_list, format_gpu_usage, review_failed
 
 
 class CoverageTest(unittest.TestCase):
@@ -26,6 +26,11 @@ class CoverageTest(unittest.TestCase):
             self.assertFalse(daily_summary(*args, False))
             pending.rename(uploaded / pending.name)
             self.assertTrue(daily_summary(*args, False))
+
+    def test_gpu_errors_are_visible(self):
+        value = [{"error": "GPU驱动版本不匹配"}]
+        self.assertEqual(format_gpu_list(value), "GPU驱动版本不匹配")
+        self.assertEqual(format_gpu_usage(value), "GPU驱动版本不匹配")
 
 
 class FailedReviewTest(unittest.TestCase):

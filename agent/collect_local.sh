@@ -1,4 +1,5 @@
 #!/bin/bash
+# Release: 2026.11.11.1
 # =============================================================================
 # 本地数据采集脚本 - 采集节点专用
 # =============================================================================
@@ -14,6 +15,11 @@
 # cron 示例：
 #   0 2 * * * /share/server-monitor/collect_local.sh >> /share/server-monitor/logs/cron.log 2>&1
 # =============================================================================
+
+if [[ "${1:-}" == "--version" ]]; then
+    echo "2026.11.11.1"
+    exit 0
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/config.sh"
@@ -283,7 +289,7 @@ collect_gpu_info() {
 import json, subprocess
 result = []
 try:
-    nvidia = subprocess.check_output([\"nvidia-smi\", \"--query-gpu=index,name,memory.total,serial\", \"--format=csv,noheader,nounits\"], text=True)
+    nvidia = subprocess.check_output([\"nvidia-smi\", \"--query-gpu=index,name,memory.total,serial\", \"--format=csv,noheader,nounits\"], text=True, stderr=subprocess.STDOUT, timeout=15)
     for line in nvidia.strip().split(\"\\n\"):
         if not line.strip():
             continue
@@ -299,8 +305,17 @@ try:
                 memory_str = parts[2] + \"MB\" if parts[2] else \"N/A\"
             sn = parts[3] if parts[3] else \"N/A\"
             result.append({\"index\": idx, \"vendor\": \"NVIDIA\", \"model\": model, \"memory\": memory_str, \"sn\": sn})
-except Exception:
+except FileNotFoundError:
     pass
+except subprocess.CalledProcessError as exc:
+    message = \"GPU采集失败\"
+    if \"Driver/library version mismatch\" in (exc.output or \"\"):
+        message = \"GPU驱动版本不匹配\"
+    result = [{\"error\": message}]
+except subprocess.TimeoutExpired:
+    result = [{\"error\": \"GPU查询超时\"}]
+except Exception:
+    result = [{\"error\": \"GPU采集失败\"}]
 print(json.dumps(result))
 " 2>/dev/null || echo "[]"'
     ssh_remote "${cmd}"
@@ -311,15 +326,24 @@ collect_gpu_usage() {
 import json, subprocess
 result = []
 try:
-    nvidia = subprocess.check_output([\"nvidia-smi\", \"--query-gpu=index,utilization.gpu,temperature.gpu\", \"--format=csv,noheader,nounits\"], text=True)
+    nvidia = subprocess.check_output([\"nvidia-smi\", \"--query-gpu=index,utilization.gpu,temperature.gpu\", \"--format=csv,noheader,nounits\"], text=True, stderr=subprocess.STDOUT, timeout=15)
     for line in nvidia.strip().split(\"\\n\"):
         if not line.strip():
             continue
         parts = [p.strip() for p in line.split(\",\")]
         if len(parts) >= 3:
             result.append({\"index\": parts[0], \"usage_percent\": parts[1], \"temperature\": parts[2]})
-except Exception:
+except FileNotFoundError:
     pass
+except subprocess.CalledProcessError as exc:
+    message = \"GPU采集失败\"
+    if \"Driver/library version mismatch\" in (exc.output or \"\"):
+        message = \"GPU驱动版本不匹配\"
+    result = [{\"error\": message}]
+except subprocess.TimeoutExpired:
+    result = [{\"error\": \"GPU查询超时\"}]
+except Exception:
+    result = [{\"error\": \"GPU采集失败\"}]
 print(json.dumps(result))
 " 2>/dev/null || echo "[]"'
     ssh_remote "${cmd}"
@@ -423,6 +447,7 @@ format_json() {
     cat <<EOF
 {
   "timestamp": ${timestamp_json},
+  "agent_version": "2026.11.11.1",
   "host": ${host_json},
   "node_name": ${node_name_json},
   "metrics": {
